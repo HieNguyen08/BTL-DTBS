@@ -1,75 +1,51 @@
 <?php
-include "db_conn.php";
-session_start();
-if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
-    $name = "";
-    $language = "";
-    $type = "";
-    $author = "";
-    $ID = 1;
+require "helpers.php";
+require_login();
+require "db_conn.php";
 
-    $success = "";
+$name = field($_POST, "name");
+$language = field($_POST, "language");
+$type = field($_POST, "type") === "journal" ? "journal" : "book";
+$author = field($_POST, "author");
+$place = field($_POST, "place");
+$published = field($_POST, "published");
+$success = "";
 
-    if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-        $name = $_POST["name"];
-        $language = $_POST["language"];
-        $type = $_POST["type"];
-        $author = $_POST["author"];
+function insert_row($sql, $types, ...$values) {
+    global $conn;
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param($types, ...$values);
+    $stmt->execute();
+}
 
-        $sql = "INSERT INTO documents(DName, Document_ID) VALUES (?, ?)";
-        $stmt1 = $conn->prepare($sql);
-        switch ($type) {
-            case "book" :
-                $sql = "INSERT INTO books(Document_ID) VALUES (?)";
-                $stmt2 = $conn->prepare($sql);
-                $sql = "INSERT INTO books_author(Author, Document_ID) VALUES (?, ?)";
-                $stmt4 = $conn->prepare($sql);
-                break;
-            case "journal":
-                $sql = "INSERT INTO journals(Document_ID) VALUES (?)";
-                $stmt2 = $conn->prepare($sql);
-                $sql = "INSERT INTO published_by(Document_ID, Publisher_ID) VALUES (?, ?)";
-                $stmt4 = $conn->prepare($sql);
-                $sql = "INSERT INTO publishers(Publisher_ID, pname) VALUES (?. ?)";
-                $stmt5 = $conn->prepare($sql);
-                break;
-        }
-        $sql = "INSERT INTO documents_language(dlanguage, Document_ID) VALUES (?, ?)";
-        $stmt3 = $conn->prepare($sql);
-
-        // Check if the statement was prepared successfully
-        if ($stmt1 && $stmt2 && $stmt3 && $stmt4) {
-            // Bind parameters and execute the statement
-            $stmt1->bind_param("ss", $name, $ID);
-            $stmt1->execute();
-            $stmt2->bind_param("s", $ID);
-            $stmt2->execute();
-            $stmt3->bind_param("ss", $language, $ID);
-            $stmt3->execute();
-            switch ($type) {
-                case "book" :
-                    $stmt4->bind_param("ss", $author, $ID);
-                    $stmt4->execute();
-                    break;
-                case "journal":
-                    $stmt4->bind_param("ss", $ID, $ID);
-                    $stmt4->execute();
-                    $stmt5->bind_param("ss", $ID, $author);
-                    $stmt5->execute();
-                    break;
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    require_valid_post();
+    if ($name === "" || $language === "" || $author === "" || ($type === "journal" && ($place === "" || $published === ""))) {
+        $success = "Please fill in every required field";
+    } else {
+        $conn->begin_transaction();
+        try {
+            // The schema has no AUTO_INCREMENT on these ids; the lock keeps them unique.
+            $id = $conn->query("SELECT COALESCE(MAX(Document_ID), 0) + 1 FROM documents FOR UPDATE")->fetch_row()[0];
+            insert_row("INSERT INTO documents (DName, Document_ID) VALUES (?, ?)", "si", $name, $id);
+            if ($type === "book") {
+                insert_row("INSERT INTO books (Document_ID) VALUES (?)", "i", $id);
+                insert_row("INSERT INTO books_author (Author, Document_ID) VALUES (?, ?)", "si", $author, $id);
+            } else {
+                $publisher = $conn->query("SELECT COALESCE(MAX(Publisher_ID), 0) + 1 FROM publishers FOR UPDATE")->fetch_row()[0];
+                insert_row("INSERT INTO journals (Published_Place, First_Publish_Date, Document_ID) VALUES (?, ?, ?)", "ssi", $place, $published, $id);
+                insert_row("INSERT INTO publishers (Publisher_ID, pname) VALUES (?, ?)", "is", $publisher, $author);
+                insert_row("INSERT INTO published_by (Document_ID, Publisher_ID) VALUES (?, ?)", "ii", $id, $publisher);
             }
-            // Check if the execution was successful
-            if ($stmt1->affected_rows > 0 && $stmt2->affected_rows > 0 && $stmt3->affected_rows > 0) {
-                $success = "Document Added";
-            }
-            // Close the statement
-            $stmt1->close();
-            $stmt2->close();
-            $stmt3->close();
-        } else {
-            $success = "Error preparing statement: " . $conn->error;
+            insert_row("INSERT INTO documents_language (dlanguage, Document_ID) VALUES (?, ?)", "si", $language, $id);
+            $conn->commit();
+            $success = "Document Added";
+        } catch (mysqli_sql_exception $e) {
+            $conn->rollback();
+            $success = db_error_message($e);
         }
     }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -89,47 +65,56 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
                 </header>
                 <div class="body">
                     <form method="post" id="myForm">
+                        <?= csrf_field() ?>
                         <div class="inputFieldContainer">
                             <div class="form_control">
                                 <label for="name">Document Name:<h4>*</h4></label>
-                                <input type="name" name="name" id="name" value="<?php echo $name ?>" required>
+                                <input type="text" name="name" id="name" value="<?= h($name) ?>" required>
                             </div>
                             <div class="form_control">
                                 <label for="type">Type:<h4>*</h4></label>
                                 <div class="entries">
-                                    <select name="type" id="book_type" value="<?php echo $type ?>">
-                                        <option value="book">Book</option>
-                                        <option value="journal">Journal</option>
+                                    <select name="type" id="book_type">
+                                        <option value="book" <?= $type === "book" ? "selected" : "" ?>>Book</option>
+                                        <option value="journal" <?= $type === "journal" ? "selected" : "" ?>>Journal</option>
                                     </select>
                                 </div>
                             </div>
                             <div class="form_control">
                                 <label for="language">Language:<h4>*</h4></label>
-                                <input type="name=" name="language" id="language" value="<?php echo $language ?>" required>
+                                <input type="text" name="language" id="language" value="<?= h($language) ?>" required>
                             </div>
                             <div class="form_control">
                                 <label for="author">Author/Publisher:<h4>*</h4></label>
-                                <input type="name=" name="author" id="author" value="<?php echo $author ?>" required>
+                                <input type="text" name="author" id="author" maxlength="20" value="<?= h($author) ?>" required>
+                            </div>
+                            <div class="form_control journal_only">
+                                <label for="place">Published Place:<h4>*</h4></label>
+                                <input type="text" name="place" id="place" value="<?= h($place) ?>">
+                            </div>
+                            <div class="form_control journal_only">
+                                <label for="published">First Published:<h4>*</h4></label>
+                                <input type="date" name="published" id="published" value="<?= h($published) ?>">
                             </div>
                         </div>
                     </form>
                 </div>
                 <footer class="popupFooter">
-                <?php 
-                if ($success) {
-                    echo $success;
-                }
-                ?>
+                <?= h($success) ?>
                     <button form="myForm" class="submitBtn" type="Submit">Submit</button>
                 </footer>
             </div>
         </div>
+        <script>
+            const type = document.getElementById("book_type");
+            function toggleJournalFields() {
+                for (const row of document.querySelectorAll(".journal_only")) {
+                    row.style.display = type.value === "journal" ? "" : "none";
+                    row.querySelector("input").required = type.value === "journal";
+                }
+            }
+            type.addEventListener("change", toggleJournalFields);
+            toggleJournalFields();
+        </script>
     </body>
 </html>
-<?php 
-}
-else {
-    header("location: index.php");
-    exit();
-} 
-?>

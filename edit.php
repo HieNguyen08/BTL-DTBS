@@ -1,79 +1,65 @@
 <?php
-include "db_conn.php";
-session_start();
-if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
-    $name = "";
-    $language = "";
-    $type = "";
-    $author = "";
-    $ID = $_GET["id"];
+require "helpers.php";
+require_login();
+require "db_conn.php";
 
-    $success = "";
-    if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-        $name = $_POST["name"];
-        $language = $_POST["language"];
-        $type = $_POST["type"];
-        $author = $_POST["author"];
+$ID = (int) field($_GET, "id");
+$success = "";
 
-        $sql = "UPDATE documents SET Dname = ? WHERE Document_ID = $ID";
-        $stmt1 = $conn->prepare($sql);
-        switch ($type) {
-            case "book" :
-                $sql = "UPDATE books_author SET Author = ? WHERE Document_ID = $ID";
-                $stmt4 = $conn->prepare($sql);
-                break;
-            case "journal":
-                $sql = "UPDATE publishers SET pname = ? WHERE Publisher_ID = $ID";
-                $stmt4 = $conn->prepare($sql);
-                break;
-        }
-        $sql = "UPDATE documents_language SET dlanguage = ? WHERE Document_ID = $ID";
-        $stmt3 = $conn->prepare($sql);
+$stmt = $conn->prepare(
+    "SELECT D.DName, L.dlanguage, IF(B.Document_ID IS NULL, 'Journal', 'Book') AS Type, COALESCE(A.Author, P.pname) AS Author
+    FROM documents AS D
+    LEFT JOIN documents_language AS L ON L.Document_ID = D.Document_ID
+    LEFT JOIN books AS B ON B.Document_ID = D.Document_ID
+    LEFT JOIN books_author AS A ON A.Document_ID = D.Document_ID
+    LEFT JOIN published_by AS Pb ON Pb.Document_ID = D.Document_ID
+    LEFT JOIN publishers AS P ON Pb.Publisher_ID = P.Publisher_ID
+    WHERE D.Document_ID = ?
+    LIMIT 1");
+$stmt->bind_param("i", $ID);
+$stmt->execute();
+$row = $stmt->get_result()->fetch_assoc();
+if (!$row) {
+    header("location: home.php");
+    exit();
+}
+$name = $row["DName"];
+$language = $row["dlanguage"];
+$type = $row["Type"];
+$author = $row["Author"];
 
-        // Check if the statement was prepared successfully
-        if ($stmt1 && $stmt3 && $stmt4) {
-            // Bind parameters and execute the statement
-            $stmt1->bind_param("s", $name);
-            $stmt1->execute();
-            $stmt3->bind_param("s", $language);
-            $stmt3->execute();
-            switch ($type) {
-                case "book" :
-                    $stmt4->bind_param("s", $author);
-                    $stmt4->execute();
-                    break;
-                case "journal":
-                    $stmt4->bind_param("s", $author);
-                    $stmt4->execute();
-                    break;
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    require_valid_post();
+    $name = field($_POST, "name");
+    $language = field($_POST, "language");
+    $author = field($_POST, "author");
+
+    if ($name === "" || $language === "" || $author === "") {
+        $success = "Please fill in every required field";
+    } else {
+        // Each update targets the value that was loaded, so other languages and co-authors are kept.
+        $updates = [
+            ["UPDATE documents SET DName = ? WHERE Document_ID = ? AND DName = ?", $name, $row["DName"]],
+            ["UPDATE documents_language SET dlanguage = ? WHERE Document_ID = ? AND dlanguage = ?", $language, $row["dlanguage"]],
+            $type === "Book"
+                ? ["UPDATE books_author SET Author = ? WHERE Document_ID = ? AND Author = ?", $author, $row["Author"]]
+                : ["UPDATE publishers SET pname = ? WHERE Publisher_ID IN (SELECT Publisher_ID FROM published_by WHERE Document_ID = ?) AND pname = ?", $author, $row["Author"]],
+        ];
+        $conn->begin_transaction();
+        try {
+            foreach ($updates as [$sql, $new, $old]) {
+                $stmt = $conn->prepare($sql);
+                $stmt->bind_param("sis", $new, $ID, $old);
+                $stmt->execute();
             }
-            $stmt1->close();
-            $stmt3->close();
-            $stmt4->close();
-        } else {
-            $success = "Error preparing statement: " . $conn->error;
+            $conn->commit();
+            $success = "Document updated";
+        } catch (mysqli_sql_exception $e) {
+            $conn->rollback();
+            $success = db_error_message($e);
         }
     }
-    else {
-        $sql = 
-            "SELECT D.*, L.dlanguage, CASE WHEN D.Document_ID = B.Document_ID THEN 'Book' ELSE 'Journal' END AS 'Type', 
-            CASE WHEN D.Document_ID = A.Document_ID THEN A.Author WHEN D.Document_ID = Pb.Document_ID THEN  P.pname END AS 'Author'
-            FROM documents AS D 
-            LEFT JOIN documents_language AS L ON L.Document_ID = D.Document_ID 
-            LEFT JOIN books AS B ON B.Document_ID = D.Document_ID 
-            LEFT JOIN books_author AS A ON A.Document_ID = D.Document_ID
-            LEFT JOIN published_by AS Pb ON Pb.Document_ID = D.Document_ID 
-            LEFT JOIN  publishers AS P ON Pb.Publisher_ID = P.Publisher_ID
-            WHERE D.Document_ID = '$ID'
-            GROUP BY D.Document_ID;";
-        $result = $conn->query($sql);
-        $row = $result->fetch_assoc();
-    
-        $name = "$row[DName]";
-        $language = "$row[dlanguage]";
-        $type = "$row[Type]";
-        $author = "$row[Author]";
-    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -93,48 +79,36 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
                 </header>
                 <div class="body">
                     <form method="post" id="myForm">
-                        <input type="hidden" value="<?php echo $ID ?>">
+                        <?= csrf_field() ?>
                         <div class="inputFieldContainer">
                             <div class="form_control">
                                 <label for="name">Document Name:<h4>*</h4></label>
-                                <input type="name" name="name" id="name" value="<?php echo $name ?>" required>
+                                <input type="text" name="name" id="name" value="<?= h($name) ?>" required>
                             </div>
                             <div class="form_control">
                                 <label for="type">Type:<h4>*</h4></label>
                                 <div class="entries">
-                                    <select name='type' id='book_type' value='<?php echo $type ?> disabled'>
-                                        <option value='book'>Book</option>
-                                        <option value='journal'>Journal</option>
+                                    <select id="book_type" disabled>
+                                        <option><?= h($type) ?></option>
                                     </select>
                                 </div>
                             </div>
                             <div class="form_control">
                                 <label for="language">Language:<h4>*</h4></label>
-                                <input type="name=" name="language" id="language" value="<?php echo $language ?>" required>
+                                <input type="text" name="language" id="language" value="<?= h($language) ?>" required>
                             </div>
                             <div class="form_control">
                                 <label for="author">Author/Publisher:<h4>*</h4></label>
-                                <input type="name=" name="author" id="author" value="<?php echo $author ?>" required>
+                                <input type="text" name="author" id="author" maxlength="20" value="<?= h($author) ?>" required>
                             </div>
                         </div>
                     </form>
                 </div>
                 <footer class="popupFooter">
-                <?php 
-                if ($success) {
-                    echo $success;
-                }
-                ?>
+                <?= h($success) ?>
                     <button form="myForm" class="submitBtn" type="Submit">Submit</button>
                 </footer>
             </div>
         </div>
     </body>
 </html>
-<?php 
-}
-else {
-    header("location: index.php");
-    exit();
-} 
-?>
