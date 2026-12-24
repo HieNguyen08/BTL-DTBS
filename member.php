@@ -1,8 +1,14 @@
 <?php
-include "db_conn.php";
-session_start();
-if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
-    $search = $_GET["search"]
+require "helpers.php";
+require_login();
+require "db_conn.php";
+
+$search = field($_GET, "search");
+$like = "%" . addcslashes($search, "%_\\") . "%";
+$stmt = $conn->prepare("SELECT * FROM members WHERE Member_ID LIKE ? OR First_Name LIKE ? OR Last_Name LIKE ?");
+$stmt->bind_param("sss", $like, $like, $like);
+$stmt->execute();
+$rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -54,7 +60,7 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
                 <form class="filterEntries" action="search_member.php" method="get">
                     <div class="filter">
                         <label for="search">Search:</label>
-                        <input action="member.php" type="search" id="search" name="search" placeholder="Enter Name/Author/Publisher">
+                        <input type="search" id="search" name="search" value="<?= h($search) ?>" placeholder="Enter ID/Name">
                     </div>
                 </form>
                 <div class="addMemberBtn">
@@ -73,48 +79,29 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
                     </tr>
                 </thead>
                 <tbody class="userInfo">
-                <?php 
-                    if ($search) {
-                        // SQL query to search for members by ID, first name, or last name.
-                        $sql = "SELECT * FROM members 
-                                WHERE Member_ID LIKE '%{$search}%' 
-                                OR First_Name LIKE '%{$search}%' 
-                                OR Last_Name LIKE '%{$search}%'";
-                    } else {
-                        // The default SQL query if there's no search term.
-                        $sql = "SELECT * FROM members";
-                    }
-                    $result = $conn->query($sql);
-
-                    if ($result->num_rows > 0) {
-                        // Output data of each row
-                        while($row = $result->fetch_assoc()) {
-                            echo "<tr class='memberDetails'>";
-                            echo "<td>" . $row["Member_ID"] . "</td>";
-                            echo "<td>" . htmlspecialchars($row["First_Name"]) . "</td>";
-                            echo "<td>" . htmlspecialchars($row["Last_Name"]) . "</td>";
-                            echo "<td>" . htmlspecialchars($row["Gender"]) . "</td>";
-                            echo "<td>" . htmlspecialchars($row["Email"]) . "</td>";
-                            echo "<td>
-                                    <a class='button' href='edit_member.php?id=$row[Member_ID]'><button><i class='fa-regular fa-pen-to-square'></i></button></a>
-                                    <a class='button' href='delete_member.php?id=$row[Member_ID]'><button><i class='fa-regular fa-trash-can'></i></button></a>
-                                </td>";
-                            echo "</tr>";
-                        }
-                    } else {
-                        echo "0 results";
-                    }
-                ?>  
+                    <?php foreach ($rows as $row): ?>
+                        <tr>
+                            <td><?= h($row["Member_ID"]) ?></td>
+                            <td><?= h($row["First_Name"]) ?></td>
+                            <td><?= h($row["Last_Name"]) ?></td>
+                            <td><?= h($row["Gender"]) ?></td>
+                            <td><?= h($row["Email"]) ?></td>
+                            <td>
+                                <a class="button" href="edit_member.php?id=<?= h($row["Member_ID"]) ?>"><button><i class="fa-regular fa-pen-to-square"></i></button></a>
+                                <form method="post" action="delete_member.php" style="display:inline" onsubmit="return confirm('Delete this member?')">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="id" value="<?= h($row["Member_ID"]) ?>">
+                                    <button><i class="fa-regular fa-trash-can"></i></button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    <?php if (!$rows): ?>
+                        <tr><td colspan="6">0 results</td></tr>
+                    <?php endif; ?>
                 </tbody>
             </table>
         </div>
         <script src="main.js"></script>
     </body>
 </html>
-<?php 
-}
-else {
-    header("location: index.php");
-    exit();
-} 
-?>

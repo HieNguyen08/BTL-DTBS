@@ -1,47 +1,49 @@
 <?php
-include "db_conn.php";
-session_start();
+require "helpers.php";
+require_login();
+require "db_conn.php";
 
-if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
-    $firstName = "";
-    $lastName = "";
-    $gender = "";
-    $email = "";
-    $memberID = $_GET["id"];
+$memberID = (int) field($_GET, "id");
+$success = "";
 
-    $success = "";
-    if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-        $firstName = $_POST["firstName"];
-        $lastName = $_POST["lastName"];
-        $gender = $_POST["gender"];
-        $email = $_POST["email"];
+$stmt = $conn->prepare("SELECT * FROM members WHERE Member_ID = ?");
+$stmt->bind_param("i", $memberID);
+$stmt->execute();
+$row = $stmt->get_result()->fetch_assoc();
+if (!$row) {
+    header("location: member.php");
+    exit();
+}
+$firstName = $row["First_Name"];
+$lastName = $row["Last_Name"];
+$gender = $row["Gender"];
+$email = $row["Email"];
 
-        $sql = "UPDATE members SET First_Name = ?, Last_Name = ?, Gender = ?, Email = ? WHERE Member_ID = $memberID";
-        $stmt = $conn->prepare($sql);
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    require_valid_post();
+    $firstName = field($_POST, "firstName");
+    $lastName = field($_POST, "lastName");
+    $gender = field($_POST, "gender");
+    $email = field($_POST, "email");
 
-        if ($stmt) {
-            $stmt->bind_param("ssss", $firstName, $lastName, $gender, $email);
-            $stmt->execute();
-            $stmt->close();
-            $success = "Member updated successfully!";
-        } else {
-            $success = "Error preparing statement: " . $conn->error;
-        }
+    if ($firstName === "" || $lastName === "" || !in_array($gender, ["M", "F"], true) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $success = "Please fill in every field with a valid value";
     } else {
-        $sql = "SELECT * FROM members WHERE Member_ID = '$memberID'";
-        $result = $conn->query($sql);
-        $row = $result->fetch_assoc();
-
-        $firstName = $row["First_Name"];
-        $lastName = $row["Last_Name"];
-        $gender = $row["Gender"];
-        $email = $row["Email"];
+        try {
+            $stmt = $conn->prepare("UPDATE members SET First_Name = ?, Last_Name = ?, Gender = ?, Email = ? WHERE Member_ID = ?");
+            $stmt->bind_param("ssssi", $firstName, $lastName, $gender, $email, $memberID);
+            $stmt->execute();
+            $success = "Member updated successfully!";
+        } catch (mysqli_sql_exception $e) {
+            $success = db_error_message($e);
+        }
     }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
     <head>
-        <meta charset="UTF-8">
+    <meta charset="UTF-8">
         <title>View</title>
         <link rel="stylesheet" href="style.css">
         <link rel="stylesheet" href="login.css">
@@ -51,43 +53,42 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
         <div class="dark_bg active">
             <div class="popup active">
                 <header>
-                    <h2 class="modalTitle">Fill the Form</h2>
+                    <h2 class="modalTitle">Edit Member</h2>
                     <a class="button" href="member.php"><button class="closeBtn">&times;</button></a>
                 </header>
-                <div class="inputFieldContainer">
-            <form method="post">
-                <input type="hidden" value="<?php echo $memberID ?>">
-
-                <div class="form_control">
-                    <label for="firstName">First Name:<h4>*</h4></label>
-                    <input type="text" name="firstName" id="firstName" value="<?php echo $firstName ?>" required>
+                <div class="body">
+                    <form method="post" id="myForm">
+                        <?= csrf_field() ?>
+                        <div class="inputFieldContainer">
+                            <div class="form_control">
+                                <label for="firstName">First Name:<h4>*</h4></label>
+                                <input type="text" name="firstName" id="firstName" maxlength="20" value="<?= h($firstName) ?>" required>
+                            </div>
+                            <div class="form_control">
+                                <label for="lastName">Last Name:<h4>*</h4></label>
+                                <input type="text" name="lastName" id="lastName" maxlength="20" value="<?= h($lastName) ?>" required>
+                            </div>
+                            <div class="form_control">
+                                <label for="gender">Gender:<h4>*</h4></label>
+                                <div class="entries">
+                                    <select name="gender" id="gender" required>
+                                    <option value="M" <?= $gender === "M" ? "selected" : "" ?>>M</option>
+                                    <option value="F" <?= $gender === "F" ? "selected" : "" ?>>F</option>
+                                </select>
+                                </div>
+                            </div>
+                            <div class="form_control">
+                                <label for="email">Email:<h4>*</h4></label>
+                                <input type="email" name="email" id="email" value="<?= h($email) ?>" required>
+                            </div>
+                        </div>
+                        <button form="myForm" class="submitBtn" type="submit">Submit</button>
+                    </form>
                 </div>
-
-                <div class="form_control">
-                    <label for="lastName">Last Name:<h4>*</h4></label>
-                    <input type="text" name="lastName" id="lastName" value="<?php echo $lastName ?>" required>
-                </div>
-
-                <div class="form_control">
-                    <label for="gender">Gender:<h4>*</h4></label>
-                    <input type="text" name="gender" id="gender" value="<?php echo $gender ?>" required>
-                </div>
-
-                <div class="form_control">
-                    <label for="email">Email:<h4>*</h4></label>
-                    <input type="email" name="email" id="email" value="<?php echo $email ?>" required>
-                </div>
-
-                <button type="submit" class="submitBtn">Submit</button>
-            </form>
-        </div>
                 <footer class="popupFooter">
-        <?php if ($success) echo $success; ?>
+                    <?= h($success) ?>
+                </footer>
+            </div>
+        </div>
     </body>
 </html>
-<?php 
-} else {
-    header("location: index.php");
-    exit();
-} 
-?>

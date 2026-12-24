@@ -1,15 +1,24 @@
 <?php
-include "db_conn.php";
-session_start();
-if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
+require "helpers.php";
+require_login();
+require "db_conn.php";
 
-    $search = $_GET["search"]
-=======
-    $search = "";
-    if(isset($_GET["search"])) {
-        $search = $_GET["search"];
-    }
-
+$search = field($_GET, "search");
+$like = "%" . addcslashes($search, "%_\\") . "%";
+$stmt = $conn->prepare(
+    "SELECT D.*, L.dlanguage, IF(B.Document_ID IS NULL, 'Journal', 'Book') AS Type,
+        COALESCE(A.Author, P.pname) AS Author, AverageRating(D.Document_ID) AS Rating
+    FROM documents AS D
+    LEFT JOIN documents_language AS L ON L.Document_ID = D.Document_ID
+    LEFT JOIN books AS B ON B.Document_ID = D.Document_ID
+    LEFT JOIN books_author AS A ON A.Document_ID = D.Document_ID
+    LEFT JOIN published_by AS Pb ON Pb.Document_ID = D.Document_ID
+    LEFT JOIN publishers AS P ON Pb.Publisher_ID = P.Publisher_ID
+    WHERE D.DName LIKE ? OR P.pname LIKE ? OR A.Author LIKE ?
+    GROUP BY D.Document_ID");
+$stmt->bind_param("sss", $like, $like, $like);
+$stmt->execute();
+$rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -46,7 +55,6 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
 
     /* Keeping the 'Log Out' button style unchanged */
     </style>
-=======
 
     <body style="flex-direction: column;">
         <div class="header">
@@ -60,14 +68,13 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
             <a href="home.php">Manage Document</a>
             <a href="member.php">Manage Member</a>
         </nav>
-=======
 
         <div class="container">
             <header>
                 <form class="filterEntries" action="search.php" method="get">
                     <div class="filter">
                         <label for="search">Search:</label>
-                        <input action="home.php" type="search" id="search" name="search" placeholder="Enter Name/Author/Publisher">
+                        <input type="search" id="search" name="search" value="<?= h($search) ?>" placeholder="Enter Name/Author/Publisher">
                     </div>
                 </form>
                 <div class="addMemberBtn">
@@ -87,59 +94,30 @@ if (isset($_SESSION['id']) && isset($_SESSION['user'])) {
                     </tr>
                 </thead>
                 <tbody class="userInfo">
-                    <?php 
-                        if ($search) {
-                        $sql = 
-                        "SELECT D.*, L.dlanguage, CASE WHEN D.Document_ID = B.Document_ID THEN 'Book' ELSE 'Journal' END AS 'Type', 
-                        CASE WHEN D.Document_ID = A.Document_ID THEN A.Author WHEN D.Document_ID = Pb.Document_ID THEN  P.pname END AS 'Author'
-                        FROM documents AS D 
-                        LEFT JOIN documents_language AS L ON L.Document_ID = D.Document_ID 
-                        LEFT JOIN books AS B ON B.Document_ID = D.Document_ID 
-                        LEFT JOIN books_author AS A ON A.Document_ID = D.Document_ID
-                        LEFT JOIN published_by AS Pb ON Pb.Document_ID = D.Document_ID 
-                        LEFT JOIN  publishers AS P ON Pb.Publisher_ID = P.Publisher_ID
-                        WHERE D.Dname LIKE '%{$search}%' OR P.pname LIKE '%{$search}%' OR A.Author LIKE '%{$search}%'
-                        GROUP BY D.Document_ID;";}
-                        else {
-                        $sql = 
-                        "SELECT D.*, L.dlanguage, CASE WHEN D.Document_ID = B.Document_ID THEN 'Book' ELSE 'Journal' END AS 'Type', 
-                        CASE WHEN D.Document_ID = A.Document_ID THEN A.Author WHEN D.Document_ID = Pb.Document_ID THEN  P.pname END AS 'Author'
-                        FROM documents AS D 
-                        LEFT JOIN documents_language AS L ON L.Document_ID = D.Document_ID 
-                        LEFT JOIN books AS B ON B.Document_ID = D.Document_ID 
-                        LEFT JOIN books_author AS A ON A.Document_ID = D.Document_ID
-                        LEFT JOIN published_by AS Pb ON Pb.Document_ID = D.Document_ID 
-                        LEFT JOIN  publishers AS P ON Pb.Publisher_ID = P.Publisher_ID
-                        GROUP BY D.Document_ID;"; 
-                        }
-                        $result = $conn->query($sql);
-                        while ($row = $result->fetch_assoc()) {
-                            $rating = $conn->query("SELECT AverageRating($row[Document_ID]);")->fetch_assoc()["AverageRating($row[Document_ID])"];
-                            echo 
-                            "<tr class = 'employeeDetails'>
-                            <td>$row[Document_ID]</td>
-                            <td>$row[DName]</td>
-                            <td>$row[Type]</td>
-                            <td>$row[dlanguage]</td>
-                            <td>$row[Author]</td>
-                            <td>$rating</td>
+                    <?php foreach ($rows as $row): ?>
+                        <tr>
+                            <td><?= h($row["Document_ID"]) ?></td>
+                            <td><?= h($row["DName"]) ?></td>
+                            <td><?= h($row["Type"]) ?></td>
+                            <td><?= h($row["dlanguage"]) ?></td>
+                            <td><?= h($row["Author"]) ?></td>
+                            <td><?= h($row["Rating"]) ?></td>
                             <td>
-                                <a class='button' href='edit.php?id=$row[Document_ID]'><button><i class='fa-regular fa-pen-to-square'></i></button></a>
-                                <a class='button' href='delete.php?id=$row[Document_ID]'><button><i class='fa-regular fa-trash-can'></i></button></a>
+                                <a class="button" href="edit.php?id=<?= h($row["Document_ID"]) ?>"><button><i class="fa-regular fa-pen-to-square"></i></button></a>
+                                <form method="post" action="delete.php" style="display:inline" onsubmit="return confirm('Delete this document?')">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="id" value="<?= h($row["Document_ID"]) ?>">
+                                    <button><i class="fa-regular fa-trash-can"></i></button>
+                                </form>
                             </td>
-                            </tr>";
-                        }
-                        ?>
+                        </tr>
+                    <?php endforeach; ?>
+                    <?php if (!$rows): ?>
+                        <tr><td colspan="7">0 results</td></tr>
+                    <?php endif; ?>
                 </tbody>
             </table>
         </div>
         <script src="main.js"></script>
     </body>
 </html>
-<?php 
-}
-else {
-    header("location: index.php");
-    exit();
-} 
-?>

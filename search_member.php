@@ -1,4 +1,2 @@
 <?php
-$search = $_GET['search'];
-header("location:member.php?search=$search");
-?>
+header("location: member.php?search=" . urlencode($_GET["search"] ?? ""));

@@ -1,3 +1,7 @@
+<?php
+require "helpers.php";
+require_login();
+?>
 <!DOCTYPE html>
 <html lang="en">
 
@@ -154,7 +158,7 @@
 <body>
     <div class="header">
         <h1 class="logo">Database</h1>
-        <button class="logout-btn">Log Out</button>
+        <a class="logout-btn" href="logout.php">Log Out</a>
     </div>
 
     <nav>
